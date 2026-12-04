@@ -199,6 +199,59 @@ describe('quotations', () => {
   })
 })
 
+describe('invoices', () => {
+  function paging(pages: unknown[][], seen: string[]): HttpApi {
+    return new HttpApi({
+      baseUrl: 'https://x/api/v1',
+      apiKey: 'k',
+      fetch: async (url) => {
+        seen.push(String(url))
+        const page = Number(new URL(String(url)).searchParams.get('page'))
+        return new Response(JSON.stringify({ meta: {}, data: pages[page - 1] ?? [] }))
+      },
+    })
+  }
+
+  it('asks from a day on, and for all of them without one', async () => {
+    const seen: string[] = []
+
+    await paging([[]], seen).listInvoices('2025-01-01')
+    await paging([[]], seen).listInvoices(null)
+
+    // Measured: `>` includes the day itself; a second invoiceDate would replace the first.
+    expect(seen).toEqual([
+      'https://x/api/v1/invoices?invoiceDate=%3E2025-01-01&orderBy=invoiceDate+DESC&perPage=100&page=1',
+      'https://x/api/v1/invoices?orderBy=invoiceDate+DESC&perPage=100&page=1',
+    ])
+  })
+
+  it('follows a full page with the next, newest first', async () => {
+    const seen: string[] = []
+    const full = Array.from({ length: 100 }, (_, i) => ({ invoiceID: i + 1, invoiceDate: '2025-03-01' }))
+
+    const invoices = await paging([full, [{ invoiceID: 500, invoiceDate: '2025-06-01' }]], seen).listInvoices('2025-01-01')
+
+    expect(seen).toHaveLength(2)
+    expect(invoices).toHaveLength(101)
+    expect(invoices[0]?.invoiceID).toBe(500)
+  })
+
+  it('reads amounts as strings, an unpaid one as null and a cancellation by its reference', async () => {
+    const [paid, cancellation] = await paging(
+      [
+        [
+          { invoiceID: '210', invoiceDate: '2026-11-04', netValue: '1000.00', grossValue: '1081.00', tax: '8.1', currency: 1, paymentDate: '2026-11-20', isSent: 1, cancelInvoiceID: null },
+          { invoiceID: '196', invoiceDate: '2026-06-12', netValue: '-500.00', paymentTargetDate: '', paymentDate: null, cancelInvoiceID: 195, invoiceDunningStatus: '0' },
+        ],
+      ],
+      [],
+    ).listInvoices(null)
+
+    expect(paid).toMatchObject({ invoiceID: 210, netValue: 1000, grossValue: 1081, tax: 8.1, paymentDate: '2026-11-20', isSent: true, cancelInvoiceID: null })
+    expect(cancellation).toMatchObject({ invoiceID: 196, netValue: -500, paymentTargetDate: null, paymentDate: null, cancelInvoiceID: 195, invoiceDunningStatus: 0 })
+  })
+})
+
 describe('everybody’s time on a project', () => {
   function paging(pages: unknown[][], seen: string[]): HttpApi {
     return new HttpApi({

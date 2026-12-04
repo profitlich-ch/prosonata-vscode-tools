@@ -473,6 +473,8 @@ prosonata quotations [project-no] [--json]
 prosonata quotation <id> [--json] eine Offerte mit ihren Positionen
 prosonata entries [project-no] [--json]
                                   Zeiteinträge aller Personen in diesem Projekt, mit den Stunden pro Kategorie
+prosonata invoices [Jahr] [--open] [--json]
+                                  Rechnungen des Kontos in einem Jahr, mit --open die noch unbezahlten
 prosonata adjust <value>          Zeit korrigieren: ±25, ±1:30, "ab 9:40", "bis 9:40"
 ```
 
@@ -513,6 +515,14 @@ die kommen mit der einzelnen Offerte. Um sie mit dem Gebuchten abzugleichen,
 liefert `prosonata entries --json` die Zeiteinträge aller Personen im Projekt,
 mit Person, Kategorie und Stunden. Ein Eintrag nennt keine Position; der Agent
 vergleicht deshalb über Kategorie und Text und sagt, wo er urteilen musste.
+
+Für die Buchhaltung liefert `prosonata invoices --json` die Rechnungen des ganzen
+Kontos in einem Jahr, ohne Jahr die des laufenden, jede mit einem `state`:
+`draft`, `cancellation`, `cancelled`, `paid`, `open` oder `overdue`. `--open`
+lässt nur, was noch zu bezahlen ist, ohne Jahr aus allen Jahren. Eine stornierte
+Rechnung trägt in ProSonata ebenfalls ein Zahlungsdatum, den Tag der Stornierung;
+massgebend ist deshalb der Zustand, nicht dieses Datum. Ein Jahr kostet eine
+Anfrage pro hundert Rechnungen.
 
 Was das Werkzeug nicht sehen kann, gehört in die Anweisungen des Agenten. Ein
 Block für die `AGENTS.md`:

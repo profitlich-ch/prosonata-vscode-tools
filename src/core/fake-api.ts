@@ -3,6 +3,7 @@ import {
   type Api,
   type Category,
   type EntryDraft,
+  type Invoice,
   type Project,
   type ProjectTime,
   type Quotation,
@@ -24,6 +25,7 @@ export class FakeApi implements Api {
   categories: Category[] = []
   /** With their positions; the list hands them out without. */
   quotations: Quotation[] = []
+  invoices: Invoice[] = []
   /** Everybody's entries, for `listProjectTimes`; apart from `entries`, which are the user's own. */
   projectTimes: (ProjectTime & { projectID: number })[] = []
   /** What `meta.usergroupName` would say. */
@@ -165,6 +167,14 @@ export class FakeApi implements Api {
       .filter((time) => time.projectID === projectId)
       .map(({ projectID: _, ...time }) => time)
       .sort((a, b) => b.date.localeCompare(a.date) || b.timeID - a.timeID)
+  }
+
+  async listInvoices(from: string | null): Promise<Invoice[]> {
+    this.record(`listInvoices ${from ?? 'all'}`)
+    // Measured: `>` includes the day itself.
+    return this.invoices
+      .filter((invoice) => from === null || invoice.invoiceDate >= from)
+      .sort((a, b) => b.invoiceDate.localeCompare(a.invoiceDate) || b.invoiceID - a.invoiceID)
   }
 
   userGroup(): string | null {

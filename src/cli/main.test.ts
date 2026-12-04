@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type Quotation } from '../core/api.js'
+import { ApiError, type Invoice, type Quotation } from '../core/api.js'
 import { paths } from '../core/config.js'
 import { FakeApi } from '../core/fake-api.js'
 import { describeRepo } from '../core/git.js'
@@ -627,6 +627,98 @@ describe('quotations', () => {
     expect(await main(['quotation', 'Relaunch'], repo)).toBe(2)
 
     expect(api.calls).toEqual([])
+  })
+})
+
+describe('invoices', () => {
+  let api: FakeApi
+
+  beforeEach(() => {
+    api = new FakeApi()
+    const open = Session.open.bind(Session)
+    vi.spyOn(Session, 'open').mockImplementation((options = {}) => open({ ...options, api }))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 4, 12))
+    api.invoices = [
+      bill({ invoiceID: 1, invoiceNo: '2025-9', invoiceDate: '2025-12-10', paymentTargetDate: '2025-12-30' }),
+      bill({ invoiceID: 2, invoiceNo: '2026-1', invoiceDate: '2026-03-01', paymentDate: '2026-03-20' }),
+      bill({ invoiceID: 3, invoiceNo: '2026-2', invoiceDate: '2026-11-25', paymentTargetDate: '2026-12-15' }),
+      bill({ invoiceID: 4, invoiceNo: '2025-8', invoiceDate: '2025-10-01', paymentDate: '2026-02-01' }),
+      bill({ invoiceID: 5, invoiceNo: '2026-0', invoiceDate: '2026-02-01', netValue: -1000, cancelInvoiceID: 4, paymentDate: '2026-02-01' }),
+    ]
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function bill(extra: Partial<Invoice>): Invoice {
+    return {
+      invoiceID: 0,
+      invoiceNo: '',
+      invoiceName: '',
+      invoiceType: 'Rechnung',
+      invoiceDate: '',
+      netValue: 1000,
+      grossValue: 1081,
+      currency: 1,
+      tax: 8.1,
+      paymentTargetDate: null,
+      paymentDate: null,
+      isDraft: false,
+      isSent: true,
+      cancelInvoiceID: null,
+      invoiceDunningStatus: 0,
+      projectID: 1,
+      projectNo: 'P-1',
+      projectName: 'Shop',
+      customerName: 'Muster AG',
+      ...extra,
+    }
+  }
+
+  it('lists those of this year, without a repository, in one call', async () => {
+    expect(await main(['invoices'], tmpdir())).toBe(0)
+
+    expect(out).toMatch(/^Invoices 2026\n/)
+    expect(out).toContain('2026-2')
+    expect(out).not.toContain('2025-9')
+    expect(api.calls).toEqual(['listInvoices 2026-01-01'])
+  })
+
+  it('sees a cancellation of the next year when it lists a year', async () => {
+    expect(await main(['invoices', '2025', '--json'], repo)).toBe(0)
+
+    const rows = JSON.parse(out) as { invoiceNo: string; state: string }[]
+    expect(rows.map((row) => [row.invoiceNo, row.state])).toEqual([
+      ['2025-9', 'overdue'],
+      ['2025-8', 'cancelled'],
+    ])
+    expect(api.calls).toEqual(['listInvoices 2025-01-01'])
+  })
+
+  it('lists what is still to be paid, of any year', async () => {
+    expect(await main(['invoices', '--open', '--json'], repo)).toBe(0)
+
+    expect((JSON.parse(out) as Invoice[]).map((row) => row.invoiceNo)).toEqual(['2026-2', '2025-9'])
+    expect(api.calls).toEqual(['listInvoices all'])
+  })
+
+  it('refuses what is not a year, and an option it does not know, without asking ProSonata', async () => {
+    expect(await main(['invoices', '26'], repo)).toBe(2)
+    expect(err).toContain('not a year: 26')
+
+    expect(await main(['invoices', '--paid'], repo)).toBe(2)
+    expect(err).toContain('unknown option: --paid')
+    expect(api.calls).toEqual([])
+  })
+
+  it('says why ProSonata refuses', async () => {
+    api.failNext = new ApiError(403, 'Forbidden')
+
+    expect(await main(['invoices'], repo)).toBe(1)
+
+    expect(err).toContain('may not read invoices')
   })
 })
 

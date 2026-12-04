@@ -7,6 +7,14 @@ are in German.
 
 ## [Unreleased]
 
+### Added
+
+- **`prosonata invoices [year] [--open] [--json]` reads the invoices of the
+  account** — of a year, the current one without one, or with `--open` what is
+  still to be paid. Each comes with its state: draft, cancellation, cancelled,
+  paid, open or overdue, and the list ends with net and outstanding totals per
+  currency. Read only, like quotations, and from the user group «Teamleiter» up.
+
 ## [2.4.1] — 2026-11-24
 
 ### Fixed

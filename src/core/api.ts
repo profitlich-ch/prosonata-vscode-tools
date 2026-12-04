@@ -157,6 +157,44 @@ export interface ProjectTime {
   notInvoiceable: boolean
 }
 
+/**
+ * An invoice, read only (KONZEPT.md §9, *`invoices`*). The field names are
+ * ProSonata's. Measured: the list carries the payment and the cancellation,
+ * more than its documentation names — so no invoice is fetched on its own.
+ */
+export interface Invoice {
+  invoiceID: number
+  invoiceNo: string
+  invoiceName: string
+  /** In the account's language, as ProSonata names it: «Rechnung», «Storno», «Rechnung (storniert)» … */
+  invoiceType: string
+  /** `YYYY-MM-DD` as ProSonata sends it. */
+  invoiceDate: string
+  netValue: number
+  grossValue: number
+  /** ProSonata's code: 0 EUR, 1 CHF, 2 USD, 3 GBP, 4 CAD. */
+  currency: number
+  /** VAT rate in percent. */
+  tax: number
+  /** Due date; null when ProSonata sends none. */
+  paymentTargetDate: string | null
+  /**
+   * Null while unpaid. Measured: a cancelled invoice carries one as well — the
+   * day of its cancellation, not a payment.
+   */
+  paymentDate: string | null
+  isDraft: boolean
+  isSent: boolean
+  /** Set on a cancellation: the id of the invoice it cancels. Measured, with a negative amount. */
+  cancelInvoiceID: number | null
+  /** Reminders sent; measured to stay set after the payment. */
+  invoiceDunningStatus: number
+  projectID: number
+  projectNo: string
+  projectName: string
+  customerName: string
+}
+
 /** How much of the rate limit is left, from every response (KONZEPT.md §9). */
 export interface RateLimit {
   remaining: number
@@ -203,6 +241,11 @@ export interface Api {
    * ProSonata decides who that is: up to «Zeiterfasser 1» only one's own.
    */
   listProjectTimes(projectId: number): Promise<ProjectTime[]>
+  /**
+   * Every invoice dated on or after `from` (`YYYY-MM-DD`), all of them with
+   * null; drafts and cancellations included, newest first.
+   */
+  listInvoices(from: string | null): Promise<Invoice[]>
   /** Of the last response, if there was one. */
   rateLimit(): RateLimit | null
   /** The key's user group, from the last response that named it (KONZEPT.md §9). */
@@ -392,6 +435,27 @@ export class HttpApi implements Api {
     return all.sort((a, b) => b.date.localeCompare(a.date) || b.timeID - a.timeID)
   }
 
+  /*
+   * Measured on 4 December 2026: `invoiceDate=>2025-01-20` includes that day,
+   * and a second `invoiceDate` replaces the first instead of narrowing it — so
+   * only the start is asked for, the end is the caller's. `perPage` works here,
+   * unlike on quotations. Paged like the project times, at most ten pages.
+   */
+  async listInvoices(from: string | null): Promise<Invoice[]> {
+    const PER_PAGE = 100
+    const since = from === null ? '' : `invoiceDate=${encodeURIComponent(`>${from}`)}&`
+    const all: Invoice[] = []
+    for (let page = 1; page <= 10; page++) {
+      const rows = await this.request<Record<string, unknown>[]>(
+        'GET',
+        `/invoices?${since}orderBy=invoiceDate+DESC&perPage=${PER_PAGE}&page=${page}`,
+      )
+      all.push(...(rows ?? []).map(toInvoice))
+      if ((rows ?? []).length < PER_PAGE) break
+    }
+    return all.sort((a, b) => b.invoiceDate.localeCompare(a.invoiceDate) || b.invoiceID - a.invoiceID)
+  }
+
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
     // Without this the URL would be just the path, and fetch would fail with
     // "Failed to parse URL" — which says nothing about the actual problem.
@@ -564,6 +628,37 @@ function toProjectTime(row: Record<string, unknown>): ProjectTime {
     isInvoiced: Number(row['isInvoiced'] ?? 0) === 1,
     notInvoiceable: Number(row['notInvoiceable'] ?? 0) === 1,
   }
+}
+
+// Amounts and `tax` come as strings, the flags as numbers, an unpaid
+// `paymentDate` as null — measured.
+function toInvoice(row: Record<string, unknown>): Invoice {
+  const cancels = row['cancelInvoiceID']
+  return {
+    invoiceID: Number(row['invoiceID']),
+    invoiceNo: text(row['invoiceNo']),
+    invoiceName: text(row['invoiceName']),
+    invoiceType: text(row['invoiceType']),
+    invoiceDate: text(row['invoiceDate']),
+    netValue: Number(row['netValue'] ?? 0),
+    grossValue: Number(row['grossValue'] ?? 0),
+    currency: Number(row['currency'] ?? 0),
+    tax: Number(row['tax'] ?? 0),
+    paymentTargetDate: dateOrNull(row['paymentTargetDate']),
+    paymentDate: dateOrNull(row['paymentDate']),
+    isDraft: Number(row['isDraft'] ?? 0) === 1,
+    isSent: Number(row['isSent'] ?? 0) === 1,
+    cancelInvoiceID: cancels === null || cancels === undefined || cancels === '' ? null : Number(cancels),
+    invoiceDunningStatus: Number(row['invoiceDunningStatus'] ?? 0),
+    projectID: Number(row['projectID'] ?? 0),
+    projectNo: text(row['projectNo']),
+    projectName: text(row['projectName']),
+    customerName: text(row['customerName']),
+  }
+}
+
+function dateOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null
 }
 
 function text(value: unknown): string {

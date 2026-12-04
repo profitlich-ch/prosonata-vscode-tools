@@ -18,6 +18,7 @@ import {
   applyCategory,
   applyProject,
   awaitingDecision,
+  dayOf,
   entriesToMove,
   findTimer,
   heldEntries,
@@ -32,6 +33,7 @@ import {
 } from '../core/tracking.js'
 import { hoursToSeconds, workingTime, type TimeGrid } from '../core/working-time.js'
 import { describeRejection, type SendResult } from '../core/sender.js'
+import { isOutstanding, readInvoices, renderInvoiceList } from '../core/invoices.js'
 import { renderQuotation, renderQuotationList } from '../core/quotations.js'
 import { renderProjectTimes } from '../core/project-times.js'
 import { t } from '../core/l10n.js'
@@ -47,7 +49,7 @@ import { t } from '../core/l10n.js'
 
 /** A function, not a constant: `t()` must run after index.ts has chosen the language. */
 function usage(): string {
-  return t('prosonata — time tracking tied to commits and branches\n\n  prosonata init                    set up the account and this repository, install the hooks\n  prosonata start                   start or resume the timer of this branch\n  prosonata pause [h:mm|minutes]    pause the timer; with a duration only that much is booked\n  prosonata status                  what is running, what is open, what is waiting\n  prosonata send                    send everything that is due\n\n  prosonata project                 choose the project of this repository\n  prosonata category                choose the time category of this project\n  prosonata grid [exact|5|15|30]    round to this many minutes\n  prosonata mode [branch|day|commit] one entry per branch, per branch and day, or per commit\n  prosonata close [id|branch] [text] close the open time entry and send it; with id or branch the one of another branch, without text with the one it has\n  prosonata text <text>             change the text of the open time entry\n  prosonata discard                 discard the running segment without booking it\n  prosonata attach                  attach the time since the last commit to the entry of that commit\n  prosonata take [branch]           take the open entry of another branch onto this one, time and all\n  prosonata resume [add|new]        decide on an entry closed elsewhere\n  prosonata rejected [id retry|move|drop]\n                                    rejected entries: send again, move to another project, discard\n  prosonata resting [id close|keep|drop]\n                                    entries dormant for weeks: close, keep, discard\n  prosonata held [id attach|close|drop]\n                                    main time held at a squash merge: to the merged branch, own text, discard\n  prosonata sent [count|id text|drop]\n                                    entries sent from here: list, change the text, delete one without time\n  prosonata tidy                    remove empty remainders of deleted branches in all repositories\n  prosonata log [branch|all|?]      measured segments, without a branch those of this one\n  prosonata quotations [project-no] [--json]\n                                    quotations of this project, or of an earlier one of this repository by its number\n  prosonata quotation <id> [--json] one quotation with its positions\n  prosonata entries [project-no] [--json]\n                                    time entries of everybody on this project, with the hours per category\n  prosonata adjust <value>          adjust the time: ±25, ±1:30, "from 9:40", "until 9:40"\n\n  prosonata post-commit             called by the hook, not meant for typing\n  prosonata post-checkout           called by the hook, not meant for typing\n\nAnything that takes an argument asks for it when left out.\n')
+  return t('prosonata — time tracking tied to commits and branches\n\n  prosonata init                    set up the account and this repository, install the hooks\n  prosonata start                   start or resume the timer of this branch\n  prosonata pause [h:mm|minutes]    pause the timer; with a duration only that much is booked\n  prosonata status                  what is running, what is open, what is waiting\n  prosonata send                    send everything that is due\n\n  prosonata project                 choose the project of this repository\n  prosonata category                choose the time category of this project\n  prosonata grid [exact|5|15|30]    round to this many minutes\n  prosonata mode [branch|day|commit] one entry per branch, per branch and day, or per commit\n  prosonata close [id|branch] [text] close the open time entry and send it; with id or branch the one of another branch, without text with the one it has\n  prosonata text <text>             change the text of the open time entry\n  prosonata discard                 discard the running segment without booking it\n  prosonata attach                  attach the time since the last commit to the entry of that commit\n  prosonata take [branch]           take the open entry of another branch onto this one, time and all\n  prosonata resume [add|new]        decide on an entry closed elsewhere\n  prosonata rejected [id retry|move|drop]\n                                    rejected entries: send again, move to another project, discard\n  prosonata resting [id close|keep|drop]\n                                    entries dormant for weeks: close, keep, discard\n  prosonata held [id attach|close|drop]\n                                    main time held at a squash merge: to the merged branch, own text, discard\n  prosonata sent [count|id text|drop]\n                                    entries sent from here: list, change the text, delete one without time\n  prosonata tidy                    remove empty remainders of deleted branches in all repositories\n  prosonata log [branch|all|?]      measured segments, without a branch those of this one\n  prosonata quotations [project-no] [--json]\n                                    quotations of this project, or of an earlier one of this repository by its number\n  prosonata quotation <id> [--json] one quotation with its positions\n  prosonata entries [project-no] [--json]\n                                    time entries of everybody on this project, with the hours per category\n  prosonata invoices [year] [--open] [--json]\n                                    invoices of the account in a year, with --open those still to be paid\n  prosonata adjust <value>          adjust the time: ±25, ±1:30, "from 9:40", "until 9:40"\n\n  prosonata post-commit             called by the hook, not meant for typing\n  prosonata post-checkout           called by the hook, not meant for typing\n\nAnything that takes an argument asks for it when left out.\n')
 }
 
 export async function main(argv: string[], cwd = process.cwd()): Promise<number> {
@@ -109,6 +111,8 @@ export async function main(argv: string[], cwd = process.cwd()): Promise<number>
         return await quotation(argv.slice(1))
       case 'entries':
         return await entries(cwd, argv.slice(1))
+      case 'invoices':
+        return await invoices(argv.slice(1))
       case 'adjust':
         return adjust(cwd, argument)
       case 'post-commit':
@@ -1168,6 +1172,46 @@ async function entries(cwd: string, args: string[]): Promise<number> {
 }
 
 /**
+ * The invoices of a year, of the whole account — the bookkeeping asks per year,
+ * not per project. With `--open` only what is still to be paid, of any year
+ * without one. Read only, one call per hundred invoices: a year is asked for
+ * from its first day until today and cut there, because ProSonata takes only
+ * one bound (KONZEPT.md §9, *`invoices`*).
+ */
+async function invoices(args: string[]): Promise<number> {
+  const options = readOptions(args, 'invoices', ['--open'])
+  if (!options) return 2
+  const open = options.flags.includes('--open')
+  if (options.rest !== '' && !/^\d{4}$/.test(options.rest)) {
+    process.stderr.write(`${t('not a year: {0}', options.rest)}\n`)
+    return 2
+  }
+  const today = dayOf(Date.now())
+  const year = options.rest !== '' ? options.rest : open ? null : today.slice(0, 4)
+
+  const session = Session.open()
+  const read = await readGuarded(
+    () => session.api.listInvoices(year === null ? null : `${year}-01-01`),
+    t('your ProSonata user group may not read invoices — they open from «Teamleiter» up'),
+  )
+  if (read === null) return 1
+  const list = readInvoices(read.value, today).filter(
+    (invoice) => (year === null || invoice.invoiceDate.startsWith(year)) && (!open || isOutstanding(invoice)),
+  )
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify(list, null, 2)}\n`)
+    return 0
+  }
+  const title = open ? (year === null ? t('Outstanding invoices') : t('Outstanding invoices {0}', year)) : t('Invoices {0}', year ?? '')
+  if (list.length === 0) {
+    process.stdout.write(`${title}: ${t('none')}\n`)
+    return 0
+  }
+  process.stdout.write(`${title}\n${renderInvoiceList(list)}`)
+  return 0
+}
+
+/**
  * The repository's active project, or one it was linked to before, named by its
  * number. The exit code instead when the number is unknown here — nothing was
  * asked of ProSonata then.
@@ -1190,29 +1234,43 @@ function projectNamed(session: Session, cwd: string, number: string): { id: numb
   return { id: project.id, name: project.no ? `${project.no} ${project.name}` : project.name }
 }
 
+/** A call on quotations, see `readGuarded`. */
+function readQuotations<T>(call: () => Promise<T>): Promise<{ value: T } | null> {
+  return readGuarded(call, t('your ProSonata user group may not read quotations — they open from «Teamleiter» up'))
+}
+
 /**
- * A call on quotations, with ProSonata's refusal turned into a sentence: the
- * resource opens from «Teamleiter» up, and a bare 403 says nothing about why.
- * Null when refused — the answer itself is wrapped, since it can be null too.
+ * A call on a resource that opens from «Teamleiter» up, with ProSonata's
+ * refusal turned into a sentence: a bare 403 says nothing about why. Null when
+ * refused — the answer itself is wrapped, since it can be null too.
  */
-async function readQuotations<T>(call: () => Promise<T>): Promise<{ value: T } | null> {
+async function readGuarded<T>(call: () => Promise<T>, refused: string): Promise<{ value: T } | null> {
   try {
     return { value: await call() }
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 403) throw error
-    process.stderr.write(`${t('your ProSonata user group may not read quotations — they open from «Teamleiter» up')}\n`)
+    process.stderr.write(`${refused}\n`)
     return null
   }
 }
 
-/** `--json` and what remains; any other option is refused, nothing is read. */
-function readOptions(args: string[], command: string): { json: boolean; rest: string } | null {
-  const unknown = args.find((arg) => arg.startsWith('-') && arg !== '--json')
+/** `--json`, the command's own options and what remains; any other option is refused, nothing is read. */
+function readOptions(
+  args: string[],
+  command: string,
+  own: string[] = [],
+): { json: boolean; flags: string[]; rest: string } | null {
+  const known = ['--json', ...own]
+  const unknown = args.find((arg) => arg.startsWith('-') && !known.includes(arg))
   if (unknown !== undefined) {
     process.stderr.write(`${t('unknown option: {0} — "prosonata help {1}"', unknown, command)}\n`)
     return null
   }
-  return { json: args.includes('--json'), rest: args.filter((arg) => arg !== '--json').join(' ').trim() }
+  return {
+    json: args.includes('--json'),
+    flags: args.filter((arg) => known.includes(arg)),
+    rest: args.filter((arg) => !known.includes(arg)).join(' ').trim(),
+  }
 }
 
 function listHeld(entries: TimeEntry[], indent: string): void {

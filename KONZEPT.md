@@ -1937,6 +1937,7 @@ liegen in [bruno/](bruno/).
   Beides ginge auch als Query-Parameter – **nicht** verwenden, Keys gehören nicht in URLs
   und damit in Logs.
 - Genutzte Ressourcen: `projects`, `projecttimes`, `projecttimecategories`, lesend `quotations`
+  und `invoices`
 - **Keine Timer-Ressource** in der öffentlichen API
 - Jede Antwort ist umschlagen in `{ "meta": {…}, "data": […] }`. Nutzdaten stehen unter
   `data`, nie auf oberster Ebene.
@@ -2116,6 +2117,39 @@ bekommen.
 - `currency` ist ein Code: 0 EUR, 1 CHF, 2 USD, 3 GBP, 4 CAD. `detail` einer Position darf
   HTML enthalten; die Textausgabe macht aus Absätzen und Listenpunkten Zeilen, `--json` gibt
   es unverändert weiter.
+
+### `invoices`
+
+Die Rechnungen, für `prosonata invoices`. Gedacht für die Buchhaltung, die offene und bezahlte
+Rechnungen neben Kontoauszug und Jahresabschluss legt, ohne den Schlüssel selbst in die Hand
+zu bekommen. Anders als die Offerten **für das ganze Konto und nach Jahr**, nicht nach dem
+Projekt des Repositorys: Die Buchhaltung fragt nach dem Jahr.
+
+- **Nur lesend**, aus demselben Grund wie bei den Offerten: Die API legt nur Entwürfe an und
+  ändert nur Entwürfe. Zugriff ab **Teamleiter**.
+- **Gemessen am 4. Dezember 2026** mit dem persönlichen Key eines Administrators, 188 Rechnungen:
+  - **Die Liste trägt mehr, als ihre Dokumentation nennt**: `paymentDate`, `paymentTargetDate`,
+    `isDraft`, `isSent`, `cancelInvoiceID`, `invoiceDunningStatus`. Einzelabrufe sind deshalb
+    nie nötig; die Positionen, die nur der Einzelabruf bringt, braucht die Buchhaltung nicht.
+  - **`perPage` wirkt hier**, anders als bei `quotations`. Geholt wird zu 100, höchstens zehn
+    Seiten.
+  - **`invoiceDate=>2025-01-20` schliesst den Tag ein.** Ein zweiter `invoiceDate` grenzt nicht
+    weiter ein, sondern ersetzt den ersten. Gefragt wird deshalb ab dem 1. Januar des Jahres,
+    das Ende schneidet die CLI ab.
+  - **Ein Storno ist eine eigene Rechnung** mit negativem Betrag, und sein `cancelInvoiceID`
+    nennt die stornierte. Die stornierte trägt **trotzdem ein `paymentDate`**, den Tag der
+    Stornierung. Wer nur auf `paymentDate` schaut, hält sie für bezahlt.
+  - `invoiceType` ist ein Wort in der Sprache des Kontos («Rechnung», «Storno», «Rechnung
+    (storniert)», «Abschlagsrechnung» …). Die CLI erkennt eine stornierte Rechnung deshalb am
+    Storno, das sie nennt, nicht an diesem Wort.
+  - `invoiceDunningStatus` bleibt nach der Zahlung stehen; angezeigt wird die Mahnstufe nur bei
+    einer überfälligen Rechnung.
+- **Zustand** (`state` in `--json`, unübersetzt): `draft`, `cancellation`, `cancelled`, `paid`,
+  `open`, `overdue`, in dieser Rangfolge. Überfällig ist eine Rechnung ab dem Tag nach dem
+  Fälligkeitsdatum. Ein Storno ist immer jünger als die stornierte Rechnung; die Liste ab dem
+  1. Januar bis heute enthält also beide, auch wenn das Storno ins nächste Jahr fällt.
+- **Summen** je Währung: netto alles ausser Entwürfen, sodass sich Storno und stornierte
+  Rechnung aufheben, wenn beide im Jahr liegen; offen brutto, was der Kunde schuldet.
 
 ### Zugriffsbegrenzung
 
