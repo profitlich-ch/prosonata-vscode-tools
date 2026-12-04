@@ -7,6 +7,8 @@ are in German.
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-04
+
 ### Added
 
 - **`prosonata invoices [year] [--open] [--json]` reads the invoices of the
